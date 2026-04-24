@@ -239,12 +239,12 @@ type CarouselCardStruct struct {
 }
 
 type CarouselStruct struct {
-	Number    string             `json:"number"`
-	Body      string             `json:"body,omitempty"`
-	Footer    string             `json:"footer,omitempty"`
-	Delay     int32              `json:"delay"`
-	FormatJid *bool              `json:"formatJid,omitempty"`
-	Quoted    QuotedStruct       `json:"quoted"`
+	Number    string               `json:"number"`
+	Body      string               `json:"body,omitempty"`
+	Footer    string               `json:"footer,omitempty"`
+	Delay     int32                `json:"delay"`
+	FormatJid *bool                `json:"formatJid,omitempty"`
+	Quoted    QuotedStruct         `json:"quoted"`
 	Cards     []CarouselCardStruct `json:"cards"`
 }
 
@@ -1659,19 +1659,54 @@ func (s *sendService) SendButton(data *ButtonStruct, instance *instance_model.In
 
 	messageId := client.GenerateMessageID()
 	templateId := strconv.FormatInt(time.Now().UnixNano()/1000000, 10)
-	messageParamsJSON := `{"from":"api","templateId":` + templateId + `}`
+	messageParamsJSON := `{"from":"api","templateId":"` + templateId + `"}`
 
 	var msg *waE2E.Message
+
+	contextInfo := &waE2E.ContextInfo{}
+	if data.Quoted.MessageID != "" {
+		contextInfo.StanzaID = proto.String(data.Quoted.MessageID)
+		if data.Quoted.Participant != "" {
+			participantJID, ok := utils.ParseJID(data.Quoted.Participant)
+			if ok {
+				contextInfo.Participant = proto.String(participantJID.String())
+			}
+		}
+	}
+
+	// Nova tentativa: Se a conta não é oficial (API Cloud), o WhatsApp Mobile frequentemente dropa NativeFlow.
+	// Vamos usar o modelo de ButtonsMessage antigo para botões simples (apenas replies).
+
+	legacyButtons := make([]*waE2E.ButtonsMessage_Button, len(data.Buttons))
+	for i, btn := range data.Buttons {
+		legacyButtons[i] = &waE2E.ButtonsMessage_Button{
+			ButtonID: proto.String(btn.Id),
+			ButtonText: &waE2E.ButtonsMessage_Button_ButtonText{
+				DisplayText: proto.String(btn.DisplayText),
+			},
+			Type: waE2E.ButtonsMessage_Button_RESPONSE.Enum(),
+		}
+	}
 
 	if hasPix {
 		msg = &waE2E.Message{
 			InteractiveMessage: &waE2E.InteractiveMessage{
+				Header: &waE2E.InteractiveMessage_Header{
+					Title:              proto.String(data.Title),
+					Subtitle:           proto.String(data.Description),
+					HasMediaAttachment: proto.Bool(false),
+				},
+				Body: &waE2E.InteractiveMessage_Body{
+					Text: proto.String(""),
+				},
 				InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{
 					NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{
 						Buttons:           buttons,
 						MessageParamsJSON: &messageParamsJSON,
+						MessageVersion:    proto.Int32(1),
 					},
 				},
+				ContextInfo: contextInfo,
 			},
 		}
 	} else {
@@ -1693,6 +1728,7 @@ func (s *sendService) SendButton(data *ButtonStruct, instance *instance_model.In
 					MessageParamsJSON: &messageParamsJSON,
 					MessageVersion:    proto.Int32(1),
 				},
+				ContextInfo: contextInfo,
 			},
 			ContextInfo: &waE2E.ContextInfo{},
 		}
